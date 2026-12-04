@@ -19,21 +19,36 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up Node.js version
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v4
         with:
           node-version: '24.x'
 
-      - name: npm install, build, and test
+      # Tests run in ci.yml; this job only builds what App Service serves.
+      # NEXT_PUBLIC_* values are baked into the browser bundle at build time,
+      # so they come from the repository's Actions variables.
+      - name: npm ci and build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          NEXT_TELEMETRY_DISABLED: '1'
         run: |
-          npm install
-          npm run build --if-present
-          npm run test --if-present
+          npm ci
+          npm run build
+          npm prune --omit=dev
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
         with:
           name: node-app
-          path: .
+          include-hidden-files: true
+          path: |
+            .next
+            !.next/cache
+            node_modules
+            public
+            package.json
+            package-lock.json
+            next.config.ts
 
   deploy:
     runs-on: ubuntu-latest
@@ -47,13 +62,26 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: node-app
-      
+
       - name: Login to Azure
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_86952C2E986B453DA3A27D7631117049 }}
           tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_4D90F42899D94512998D02E0F707BD62 }}
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_C17FF4637019433580DDE6D525289155 }}
+
+      # The server also reads these at runtime, so mirror them into App Service.
+      - name: Sync app settings
+        uses: azure/appservice-settings@v1
+        with:
+          app-name: 'the-tide-nikita'
+          app-settings-json: |
+            [
+              { "name": "NEXT_PUBLIC_SUPABASE_URL", "value": "${{ vars.NEXT_PUBLIC_SUPABASE_URL }}", "slotSetting": false },
+              { "name": "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "value": "${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}", "slotSetting": false },
+              { "name": "NEXT_TELEMETRY_DISABLED", "value": "1", "slotSetting": false },
+              { "name": "SCM_DO_BUILD_DURING_DEPLOYMENT", "value": "false", "slotSetting": false }
+            ]
 
       - name: 'Deploy to Azure Web App'
         id: deploy-to-webapp
@@ -62,4 +90,4 @@ jobs:
           app-name: 'the-tide-nikita'
           slot-name: 'Production'
           package: .
-          
+          startup-command: 'npm start'
