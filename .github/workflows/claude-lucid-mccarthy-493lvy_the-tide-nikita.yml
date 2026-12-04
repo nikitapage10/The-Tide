@@ -83,6 +83,8 @@ jobs:
               { "name": "SCM_DO_BUILD_DURING_DEPLOYMENT", "value": "false", "slotSetting": false }
             ]
 
+      # The artifact upload turns node_modules/.bin symlinks into copies, which
+      # breaks .bin/next; start Next from its own entry file instead.
       - name: 'Deploy to Azure Web App'
         id: deploy-to-webapp
         uses: azure/webapps-deploy@v3
@@ -90,4 +92,4 @@ jobs:
           app-name: 'the-tide-nikita'
           slot-name: 'Production'
           package: .
-          startup-command: 'npm start'
+          startup-command: 'node node_modules/next/dist/bin/next start'
