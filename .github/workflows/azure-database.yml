@@ -1,0 +1,93 @@
+# Sets up The Tide's Azure Database for PostgreSQL: applies db/azure/00_platform.sql
+# and supabase/migrations/*.sql (each migration once), optionally copies the data
+# from Supabase, and makes the GM a member. Run it by hand from the Actions tab.
+#
+# Signs in to Azure as the app's managed identity (the same OIDC secrets the
+# deploy workflow uses) and connects with a short-lived Microsoft Entra token:
+# there is no database password.
+#
+# copy_from_supabase streams each table from SUPABASE_DB_URL straight into Azure
+# inside one transaction. Nothing is written to disk or uploaded, so no project
+# data appears in this (public) repository's logs or artifacts; only row counts
+# are printed. It refuses to run if Azure already holds releases.
+#
+# Repository variables: TIDE_PG_HOST (server host name), TIDE_PG_USER (managed
+# identity name, an Entra admin of the server). Optional variable TIDE_GM_OBJECT_ID:
+# the Microsoft Entra object ID of the account to make GM.
+name: Azure database
+
+on:
+  workflow_dispatch:
+    inputs:
+      copy_from_supabase:
+        description: "Copy all data from Supabase (only into an empty Azure database)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: azure-database
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  migrate:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PGHOST: ${{ vars.TIDE_PG_HOST }}
+      PGUSER: ${{ vars.TIDE_PG_USER }}
+      PGDATABASE: postgres
+      PGSSLMODE: require
+      PGCONNECT_TIMEOUT: "20"
+      TIDE_GM_OBJECT_ID: ${{ vars.TIDE_GM_OBJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the PostgreSQL client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client >/dev/null
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_86952C2E986B453DA3A27D7631117049 }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_4D90F42899D94512998D02E0F707BD62 }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_C17FF4637019433580DDE6D525289155 }}
+
+      - name: Get a database token
+        run: |
+          if [ -z "$PGHOST" ] || [ -z "$PGUSER" ]; then echo "::error::Set the TIDE_PG_HOST and TIDE_PG_USER repository variables."; exit 1; fi
+          token=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
+          echo "::add-mask::$token"
+          echo "PGPASSWORD=$token" >> "$GITHUB_ENV"
+
+      - name: Apply the platform and migrations
+        run: bash db/azure/migrate.sh
+
+      - name: Copy data from Supabase
+        if: inputs.copy_from_supabase
+        env:
+          SOURCE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SOURCE_DB_URL" ]; then echo "::error::The SUPABASE_DB_URL secret is not set."; exit 1; fi
+          bash db/azure/copy-from.sh
+
+      - name: Seed the project row (kept as is if it was copied)
+        run: psql -X -q -v ON_ERROR_STOP=1 -f supabase/seed.sql
+
+      - name: Make the GM (optional)
+        # TIDE_GM_OBJECT_ID: the Microsoft Entra object ID of the GM's account. Sign-in
+        # uses that ID as the user id, so membership is in place before the first sign-in.
+        if: env.TIDE_GM_OBJECT_ID != ''
+        run: |
+          psql -X -q -v ON_ERROR_STOP=1 -v oid="$TIDE_GM_OBJECT_ID" <<'SQL'
+          insert into auth.users (id) values (:'oid'::uuid) on conflict (id) do nothing;
+          insert into public.project_members (project_id, user_id, role)
+          values ('333ea628-f6a1-4f3a-8b83-ce98d12f2565', :'oid'::uuid, 'gm')
+          on conflict (project_id, user_id) do update set role = 'gm';
+          SQL
+          echo "GM membership is in place."

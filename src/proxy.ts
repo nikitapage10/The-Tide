@@ -10,6 +10,8 @@ import { supabaseKeyFrom, supabaseUrlFrom } from "@/lib/server/config";
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   if (process.env.TIDE_DATA_MODE === "demo") return response;
+  // On Azure, App Service authentication handles the Microsoft sign-in session.
+  if (process.env.TIDE_PG_HOST) return response;
   const url = supabaseUrlFrom(process.env);
   const key = supabaseKeyFrom(process.env);
   if (!url || !key) return response;

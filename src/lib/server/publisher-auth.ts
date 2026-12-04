@@ -41,7 +41,7 @@ export async function requireMachinePublisherContext(req: Request): Promise<AppC
   }
   const { createServiceClient } = await import("./supabase");
   const { SupabaseStore } = await import("@/lib/data/supabase-store");
-  const db = createServiceClient(info.supabaseUrl);
+  const db = await createServiceClient(info.supabaseUrl);
   if (!db) throw new DomainError("SETUP_REQUIRED", "Machine publishing needs SUPABASE_SECRET_KEY on the server.");
   return wireContext("supabase", info.projectId, MACHINE_ACTOR, new SupabaseStore(db, info.projectId));
 }

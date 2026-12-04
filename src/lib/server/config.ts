@@ -16,6 +16,16 @@ export type ModeInfo =
   | { mode: "setup-required"; reason: string; missing: string[] };
 
 export function resolveMode(env: NodeJS.ProcessEnv = process.env): ModeInfo {
+  // Azure Database for PostgreSQL (TIDE_PG_HOST) replaces Supabase on Azure App Service.
+  // It runs as the same hosted mode: same schema, RLS and GM membership; sign-in is Microsoft.
+  if (env.TIDE_PG_HOST?.trim() && (!env.TIDE_DATA_MODE?.trim() || env.TIDE_DATA_MODE.trim() === "supabase")) {
+    const projectId = env.TIDE_PROJECT_ID?.trim() || DEMO_PROJECT_ID_CONST;
+    const missing: string[] = [];
+    if (!env.TIDE_PG_USER?.trim()) missing.push("TIDE_PG_USER");
+    if (!UUID_PATTERN.test(projectId)) missing.push("TIDE_PROJECT_ID");
+    if (missing.length) return { mode: "setup-required", reason: "Azure PostgreSQL is selected but not fully configured.", missing };
+    return { mode: "supabase", projectId, supabaseUrl: "", supabaseKey: "", reason: null };
+  }
   // When TIDE_DATA_MODE is unset but Supabase is configured (e.g. by the Vercel ↔ Supabase
   // integration), use Supabase. Sign-in and GM membership are still required; there is
   // never a fallback to demo data.
@@ -94,10 +104,10 @@ export function configSummary(env: NodeJS.ProcessEnv = process.env) {
     mode: info.mode,
     reason: info.reason,
     missing: info.mode === "setup-required" ? info.missing : [],
-    supabaseUrlSet: Boolean(supabaseUrlFrom(env)),
-    publishableKeySet: Boolean(supabaseKeyFrom(env)),
+    supabaseUrlSet: Boolean(supabaseUrlFrom(env) || env.TIDE_PG_HOST),
+    publishableKeySet: Boolean(supabaseKeyFrom(env) || env.TIDE_PG_HOST),
     projectIdSet: Boolean(env.TIDE_PROJECT_ID),
-    serviceKeySet: Boolean(env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY),
+    serviceKeySet: Boolean(env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || env.TIDE_PG_HOST),
     machinePublisherConfigured: Boolean(env.TIDE_PUBLISHER_TOKEN_SHA256),
     storageBucket: "tide-private",
   };

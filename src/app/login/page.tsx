@@ -13,6 +13,8 @@ export default async function LoginPage() {
   if (info.mode === "demo") redirect("/");
   const ctx = await getAppContext();
   if (ctx.status === "ok" && ctx.ctx.canEdit) redirect("/");
+  // On Azure, sign-in is Microsoft through App Service authentication.
+  if (process.env.TIDE_PG_HOST) redirect("/.auth/login/aad?post_login_redirect_uri=/");
   return (
     <Plain title="Sign in">
       <p>Sign in to edit. Viewing is open to everyone; changes need the GM account.</p>

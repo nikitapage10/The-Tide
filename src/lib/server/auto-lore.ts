@@ -77,7 +77,7 @@ async function writerFor(ctx: AppContext): Promise<AppContext | null> {
   const info = resolveMode();
   if (info.mode === "supabase") {
     const { createServiceClient } = await import("./supabase");
-    const db = createServiceClient(info.supabaseUrl);
+    const db = await createServiceClient(info.supabaseUrl);
     if (db) {
       const { SupabaseStore } = await import("@/lib/data/supabase-store");
       const { wireContext } = await import("./context");

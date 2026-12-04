@@ -24,12 +24,8 @@ jobs:
           node-version: '24.x'
 
       # Tests run in ci.yml; this job only builds what App Service serves.
-      # NEXT_PUBLIC_* values are baked into the browser bundle at build time,
-      # so they come from the repository's Actions variables.
       - name: npm ci and build
         env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
           NEXT_TELEMETRY_DISABLED: '1'
         run: |
           npm ci
@@ -70,15 +66,19 @@ jobs:
           tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_4D90F42899D94512998D02E0F707BD62 }}
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_C17FF4637019433580DDE6D525289155 }}
 
-      # The server also reads these at runtime, so mirror them into App Service.
+      # Runtime settings: the Azure PostgreSQL server, reached as the app's managed
+      # identity (AZURE_CLIENT_ID) with Microsoft Entra tokens; no database password.
       - name: Sync app settings
         uses: azure/appservice-settings@v1
         with:
           app-name: 'the-tide-nikita'
           app-settings-json: |
             [
-              { "name": "NEXT_PUBLIC_SUPABASE_URL", "value": "${{ vars.NEXT_PUBLIC_SUPABASE_URL }}", "slotSetting": false },
-              { "name": "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "value": "${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}", "slotSetting": false },
+              { "name": "TIDE_PG_HOST", "value": "${{ vars.TIDE_PG_HOST }}", "slotSetting": false },
+              { "name": "TIDE_PG_USER", "value": "${{ vars.TIDE_PG_USER }}", "slotSetting": false },
+              { "name": "TIDE_PG_DATABASE", "value": "postgres", "slotSetting": false },
+              { "name": "AZURE_CLIENT_ID", "value": "${{ secrets.AZUREAPPSERVICE_CLIENTID_86952C2E986B453DA3A27D7631117049 }}", "slotSetting": false },
+              { "name": "NEXT_PUBLIC_SUPABASE_URL", "value": "", "slotSetting": false },
               { "name": "NEXT_TELEMETRY_DISABLED", "value": "1", "slotSetting": false },
               { "name": "SCM_DO_BUILD_DURING_DEPLOYMENT", "value": "false", "slotSetting": false }
             ]

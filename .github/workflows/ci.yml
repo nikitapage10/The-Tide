@@ -39,3 +39,61 @@ jobs:
       - run: npm run check:bundle-secrets
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+
+  # The Azure backend: the same migrate/copy scripts and Postgres client that run
+  # on Azure, against a throwaway Postgres 17, connected as a non-superuser.
+  azure-pg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only-superuser
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGSSLMODE: disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client >/dev/null
+      - name: Create the app role and a source database
+        env:
+          PGUSER: postgres
+          PGPASSWORD: ci-only-superuser
+        run: |
+          psql -X -q -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+          create role tideapp login password 'ci-only-app' createrole;
+          create database tide owner tideapp;
+          create database source owner tideapp;
+          SQL
+      - name: Migrate (target, as the app role)
+        env: { PGUSER: tideapp, PGPASSWORD: ci-only-app, PGDATABASE: tide }
+        run: bash db/azure/migrate.sh && bash db/azure/migrate.sh
+      - name: Exercise the Postgres client
+        env:
+          NODE_OPTIONS: --conditions=react-server
+          TIDE_PG_HOST: localhost
+          TIDE_PG_USER: tideapp
+          TIDE_PG_DATABASE: tide
+          TIDE_PG_TEST_PASSWORD: ci-only-app
+          TIDE_PG_SSL: disable
+          PGUSER: tideapp
+          PGPASSWORD: ci-only-app
+        run: |
+          psql -X -q -v ON_ERROR_STOP=1 -d tide -f supabase/seed.sql
+          npx tsx scripts/test-azure-pg.ts
+      - name: Copy into an empty database
+        env: { PGUSER: tideapp, PGPASSWORD: ci-only-app }
+        run: |
+          PGDATABASE=source bash db/azure/migrate.sh
+          # Swap names: the tested database (with data) becomes the source, the fresh one the target.
+          PGUSER=postgres PGPASSWORD=ci-only-superuser psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "alter database source rename to fresh" -c "alter database tide rename to source" -c "alter database fresh rename to tide"
+          SOURCE_DB_URL="postgresql://tideapp:ci-only-app@localhost:5432/source?sslmode=disable" PGDATABASE=tide bash db/azure/copy-from.sh

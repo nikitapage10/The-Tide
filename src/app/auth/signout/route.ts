@@ -11,6 +11,7 @@ export async function POST(req: Request) {
     return errorResponse(e);
   }
   const info = resolveMode();
+  if (process.env.TIDE_PG_HOST) return NextResponse.redirect(new URL("/.auth/logout?post_logout_redirect_uri=/", req.url), 303);
   if (info.mode === "supabase") {
     const db = await createUserClient(info.supabaseUrl, info.supabaseKey);
     await db.auth.signOut();

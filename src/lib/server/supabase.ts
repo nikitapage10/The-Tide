@@ -5,6 +5,10 @@ import { cookies } from "next/headers";
 
 /** Per-request client carrying the signed-in user's session; RLS applies. */
 export async function createUserClient(url: string, key: string): Promise<SupabaseClient> {
+  if (process.env.TIDE_PG_HOST?.trim()) {
+    const { createPgUserClient } = await import("./pg-client");
+    return (await createPgUserClient()) as unknown as SupabaseClient;
+  }
   const store = await cookies();
   return createServerClient(url, key, {
     cookies: {
@@ -24,7 +28,11 @@ export async function createUserClient(url: string, key: string): Promise<Supaba
  * Service-role client for the machine publisher ONLY. Server-side secret,
  * never exposed to the browser. Returns null when not configured.
  */
-export function createServiceClient(url: string): SupabaseClient | null {
+export async function createServiceClient(url: string): Promise<SupabaseClient | null> {
+  if (process.env.TIDE_PG_HOST?.trim()) {
+    const { createPgServiceClient } = await import("./pg-client");
+    return createPgServiceClient() as unknown as SupabaseClient;
+  }
   const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!secret) return null;
   return createClient(url, secret, { auth: { persistSession: false, autoRefreshToken: false } });
