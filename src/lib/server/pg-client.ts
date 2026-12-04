@@ -33,7 +33,14 @@ export interface DbUser {
 // ------------------------------------------------------------------ connection
 
 // timestamptz/timestamp → ISO strings (as PostgREST returns them); int8/numeric → numbers; date stays "YYYY-MM-DD".
-const iso = (v: string) => new Date(/[zZ]|[+-]\d\d(:?\d\d)?$/.test(v) ? v.replace(" ", "T") : v.replace(" ", "T") + "Z").toISOString();
+const iso = (v: string) => {
+  // Postgres sends "2026-12-04 09:19:55.12+00"; JavaScript needs "T" and a "+00:00" offset.
+  let t = v.replace(" ", "T");
+  if (/[+-]\d\d$/.test(t)) t += ":00";
+  else if (!/([zZ]|[+-]\d\d:?\d\d)$/.test(t)) t += "Z";
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? v : d.toISOString();
+};
 pg.types.setTypeParser(1184, iso);
 pg.types.setTypeParser(1114, iso);
 pg.types.setTypeParser(1082, (v) => v);
